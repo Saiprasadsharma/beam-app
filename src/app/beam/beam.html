@@ -1,25 +1,32 @@
 <div class="beam">
   <h1>Beam</h1>
 
-  <div class="beam__tabs" role="tablist">
+  <div class="beam__tabs" role="tablist" aria-label="Mode" [attr.data-active]="activeTab()" (keydown)="onTabKeydown($event)">
+    <span class="beam__tab-indicator" aria-hidden="true"></span>
     <button
       type="button"
       role="tab"
+      id="tab-generate"
       class="beam__tab"
       [class.beam__tab--active]="activeTab() === 'generate'"
       [attr.aria-selected]="activeTab() === 'generate'"
+      [attr.tabindex]="activeTab() === 'generate' ? 0 : -1"
       (click)="setTab('generate')"
     >
+      <svg class="beam__tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM19 14h2v2h-2zM14 19h2v2h-2zM18 18h3v3h-3z"/></svg>
       Generate Codes
     </button>
     <button
       type="button"
       role="tab"
+      id="tab-scan"
       class="beam__tab"
       [class.beam__tab--active]="activeTab() === 'scan'"
       [attr.aria-selected]="activeTab() === 'scan'"
+      [attr.tabindex]="activeTab() === 'scan' ? 0 : -1"
       (click)="setTab('scan')"
     >
+      <svg class="beam__tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M4 12h16"/></svg>
       Scan &amp; Combine
     </button>
   </div>

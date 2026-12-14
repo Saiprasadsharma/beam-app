@@ -426,7 +426,28 @@ export class Beam implements OnDestroy {
     this.isFullscreen.set(!!document.fullscreenElement);
   }
 
+  // Drop everything held in memory when the page is hidden/closed (nothing is ever written to disk).
+  @HostListener('window:pagehide')
+  protected onPageHide(): void {
+    void this.stopScan();
+    this.clearRotationTimer();
+    this.scannedCodes.set([]);
+    this.combinedText.set('');
+    this.receivedFiles.set([]);
+    this.files.set([]);
+  }
+
   // ---- Tab switching ----
+  protected onTabKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') {
+      return;
+    }
+    event.preventDefault();
+    const next: Tab = event.key === 'ArrowLeft' || event.key === 'Home' ? 'generate' : 'scan';
+    this.setTab(next);
+    (document.getElementById('tab-' + next) as HTMLElement | null)?.focus();
+  }
+
   protected setTab(tab: Tab): void {
     if (this.activeTab() === tab) {
       return;
