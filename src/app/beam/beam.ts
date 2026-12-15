@@ -1021,7 +1021,7 @@ export class Beam implements OnDestroy {
     try {
       const text = assembled.mode === 'z' ? await inflateFromBase64(assembled.payload) : assembled.payload;
       if (token === this.decodeToken) {
-        if (text.startsWith(FILE_MARK)) {
+        if (text.startsWith(FILE_MARK) || text.startsWith(FILE_MARK_BIN)) {
           const unpacked = unpackFiles(text);
           if (!unpacked) {
             this.combinedText.set('');
