@@ -35,12 +35,12 @@
     <section class="beam__panel">
       <div class="beam__upload">
         <label class="beam__upload-btn">
-          Upload text files
+          Upload files
           <input
             type="file"
             multiple
             hidden
-            accept="text/*,.txt,.html,.htm,.css,.scss,.ts,.tsx,.js,.jsx,.json,.md,.xml,.csv,.yml,.yaml,.log,.sql,.sh,.py,.java,.cs,.go,.rs"
+            accept="text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.html,.htm,.css,.scss,.ts,.tsx,.js,.jsx,.json,.md,.xml,.csv,.yml,.yaml,.log,.sql,.sh,.py,.java,.cs,.go,.rs"
             (change)="onFileSelected($event)"
           />
         </label>
@@ -58,7 +58,7 @@
           @for (file of files(); track file.name) {
             <li class="beam__file">
               <span class="beam__file-name">{{ file.name }}</span>
-              <span class="beam__meta">{{ file.text.length }} chars</span>
+              <span class="beam__meta">{{ file.bytes ? (file.bytes.length / 1024).toFixed(1) + ' KB' : file.text.length + ' chars' }}</span>
               <button type="button" class="beam__ctl" title="Remove" (click)="removeFile(file.name)">&times;</button>
             </li>
           }
@@ -323,8 +323,10 @@
               @for (file of receivedFiles(); track file.name) {
                 <li class="beam__file">
                   <span class="beam__file-name">{{ file.name }}</span>
-                  <span class="beam__meta">{{ file.text.length }} chars</span>
-                  <button type="button" class="beam__ctl" (click)="copyFile(file)">Copy</button>
+                  <span class="beam__meta">{{ file.bytes ? (file.bytes.length / 1024).toFixed(1) + ' KB' : file.text.length + ' chars' }}</span>
+                  @if (!file.bytes) {
+                    <button type="button" class="beam__ctl" (click)="copyFile(file)">Copy</button>
+                  }
                   <button type="button" (click)="downloadFile(file)">Download</button>
                 </li>
               }

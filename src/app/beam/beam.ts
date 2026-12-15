@@ -37,25 +37,26 @@ const DENSITY_OPTIONS = [
   { size: 300, label: 'Dense (300 chars)' },
 ];
 const DEFAULT_CHUNK_SIZE = 250;
-const MAX_PARTS = 999; // header stores index/total in 3 digits
+const MAX_PARTS = 9999; // header stores index/total in 4 digits
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 // Marks a file entry inside the payload (see packFiles).
-const FILE_MARK = '\u0001BMF';
+const FILE_MARK = '\u0001BMF'; // text file
+const FILE_MARK_BIN = '\u0001BMB'; // binary file (content is base64)
 const DEFAULT_DOWNLOAD_NAME = 'combined-text';
 const ROTATION_TICK_MS = 100; // rotation clock resolution; fastest per-code time is 0.2s
 
-// Header: magic(4) batchId(6) index(3) total(3) mode(1) crc32-hex(8) = 25 chars,
+// Header: magic(4) batchId(6) index(4) total(4) mode(1) crc32-hex(8) = 27 chars,
 // followed by the raw chunk payload. Nothing is persisted anywhere; the whole
 // transfer lives in memory only.
 const BEAM_MAGIC = 'BEAM';
-const BEAM_HEADER_LENGTH = 25;
+const BEAM_HEADER_LENGTH = 27;
 
 function makeBatchId(): string {
   return Math.random().toString(36).slice(2, 8).padEnd(6, '0');
 }
 
 function encodeChunkHeader(batchId: string, index: number, total: number, mode: PayloadMode, crc: string): string {
-  return `${BEAM_MAGIC}${batchId}${String(index).padStart(3, '0')}${String(total).padStart(3, '0')}${mode}${crc}`;
+  return `${BEAM_MAGIC}${batchId}${String(index).padStart(4, '0')}${String(total).padStart(4, '0')}${mode}${crc}`;
 }
 
 interface ParsedChunk {
@@ -72,10 +73,10 @@ function parseChunkHeader(decodedText: string): ParsedChunk | null {
     return null;
   }
   const batchId = decodedText.slice(4, 10);
-  const index = Number(decodedText.slice(10, 13));
-  const total = Number(decodedText.slice(13, 16));
-  const mode = decodedText.slice(16, 17);
-  const crc = decodedText.slice(17, 25);
+  const index = Number(decodedText.slice(10, 14));
+  const total = Number(decodedText.slice(14, 18));
+  const mode = decodedText.slice(18, 19);
+  const crc = decodedText.slice(19, 27);
   if (
     !Number.isInteger(index) ||
     !Number.isInteger(total) ||
@@ -239,7 +240,43 @@ function parsePartFilter(text: string): Set<number> {
 
 interface TransferFile {
   name: string;
+  /** Text content (text files only). */
   text: string;
+  /** Raw content (binary files such as PDF/Word only). */
+  bytes?: Uint8Array;
+}
+
+function fileSize(f: TransferFile): number {
+  return f.bytes ? f.bytes.length : f.text.length;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+const MIME_TYPES: Record<string, string> = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text',
+  rtf: 'application/rtf',
+  zip: 'application/zip',
+};
+
+function mimeFor(name: string): string {
+  return MIME_TYPES[name.slice(name.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream';
 }
 
 /** Packs files as repeated: MARK + 3-digit name length + name + 8-digit content length + content. */
@@ -247,7 +284,8 @@ function packFiles(files: TransferFile[]): string {
   return files
     .map((f) => {
       const name = f.name.slice(0, 200);
-      return `${FILE_MARK}${String(name.length).padStart(3, '0')}${name}${String(f.text.length).padStart(8, '0')}${f.text}`;
+      const content = f.bytes ? bytesToBase64(f.bytes) : f.text;
+      return `${f.bytes ? FILE_MARK_BIN : FILE_MARK}${String(name.length).padStart(3, '0')}${name}${String(content.length).padStart(8, '0')}${content}`;
     })
     .join('');
 }
@@ -256,7 +294,8 @@ function unpackFiles(text: string): TransferFile[] | null {
   const files: TransferFile[] = [];
   let pos = 0;
   while (pos < text.length) {
-    if (!text.startsWith(FILE_MARK, pos)) {
+    const binary = text.startsWith(FILE_MARK_BIN, pos);
+    if (!binary && !text.startsWith(FILE_MARK, pos)) {
       return null;
     }
     pos += FILE_MARK.length;
@@ -269,7 +308,17 @@ function unpackFiles(text: string): TransferFile[] | null {
     if (!Number.isInteger(nameLength) || !Number.isInteger(contentLength) || pos + contentLength > text.length) {
       return null;
     }
-    files.push({ name, text: text.slice(pos, pos + contentLength) });
+    const content = text.slice(pos, pos + contentLength);
+    if (binary) {
+      try {
+        const bytes = base64ToBytes(content);
+        files.push({ name, text: '', bytes });
+      } catch {
+        return null;
+      }
+    } else {
+      files.push({ name, text: content });
+    }
     pos += contentLength;
   }
   return files.length > 0 ? files : null;
@@ -299,7 +348,7 @@ export class Beam implements OnDestroy {
   protected readonly files = signal<TransferFile[]>([]);
 
   protected readonly charCount = computed(() =>
-    this.files().length > 0 ? this.files().reduce((sum, f) => sum + f.text.length, 0) : this.inputText().length,
+    this.files().length > 0 ? this.files().reduce((sum, f) => sum + fileSize(f), 0) : this.inputText().length,
   );
   protected readonly densityOptions = DENSITY_OPTIONS;
   protected readonly chunkSize = signal(DEFAULT_CHUNK_SIZE);
@@ -629,13 +678,19 @@ export class Beam implements OnDestroy {
         continue;
       }
       try {
-        const text = await file.text();
-        if (text.includes('\u0000')) {
-          problems.push(`${file.name}: looks like a binary file`);
-          continue;
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        // Plain text stays text (UTF-8, no NUL bytes); everything else (PDF, Word, ...) is sent as raw bytes.
+        let entry: TransferFile;
+        try {
+          if (bytes.includes(0)) {
+            throw new Error('binary');
+          }
+          entry = { name: file.name, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+        } catch {
+          entry = { name: file.name, text: '', bytes };
         }
         // Same name replaces the earlier copy.
-        list = [...list.filter((f) => f.name !== file.name), { name: file.name, text }];
+        list = [...list.filter((f) => f.name !== file.name), entry];
       } catch {
         problems.push(`${file.name}: could not be read`);
       }
@@ -676,7 +731,7 @@ export class Beam implements OnDestroy {
 
       const chunks = body.match(new RegExp(`.{1,${this.chunkSize()}}`, 'gsu')) ?? [];
       if (chunks.length > MAX_PARTS) {
-        this.errorMessage.set(`Text is too large: needs ${chunks.length} codes (max ${MAX_PARTS}).`);
+        this.errorMessage.set(`Too large: needs ${chunks.length} codes (max ${MAX_PARTS}).`);
         this.codeChunks.set([]);
         return;
       }
@@ -1082,7 +1137,9 @@ export class Beam implements OnDestroy {
   }
 
   protected async copyFile(file: TransferFile): Promise<void> {
-    await this.copyToClipboard(file.text);
+    if (!file.bytes) {
+      await this.copyToClipboard(file.text);
+    }
   }
 
   private async copyToClipboard(text: string): Promise<void> {
@@ -1126,7 +1183,10 @@ export class Beam implements OnDestroy {
     if (!this.isBrowser) {
       return;
     }
-    this.saveBlob(new Blob([file.text], { type: 'text/plain;charset=utf-8' }), safeFileName(file.name));
+    const blob = file.bytes
+      ? new Blob([file.bytes as BlobPart], { type: mimeFor(file.name) })
+      : new Blob([file.text], { type: 'text/plain;charset=utf-8' });
+    this.saveBlob(blob, safeFileName(file.name));
   }
 
   protected downloadAllAsZip(): void {
@@ -1143,7 +1203,7 @@ export class Beam implements OnDestroy {
         name = dot > 0 ? `${base.slice(0, dot)} (${n})${base.slice(dot)}` : `${base} (${n})`;
       }
       used.add(name);
-      return { name, data: new TextEncoder().encode(f.text) };
+      return { name, data: f.bytes ?? new TextEncoder().encode(f.text) };
     });
     this.saveBlob(buildZip(entries), 'files.zip');
   }
